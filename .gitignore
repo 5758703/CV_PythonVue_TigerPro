@@ -78,3 +78,6 @@ docs/csdn-ai-models-catalog/
 # ===== 临时数据 / 项目报告材料（本地保留，不推送远程）=====
 .chart-data-*/
 projects/
+
+# ===== 测试用例 / 测试文档 / 测试报告（本地保留，不推送远程）=====
+backend/unittests/
