@@ -28,6 +28,8 @@ from .pipeline import pipeline_bp
 from .model_scenario import model_scenario_bp
 from .squat import squat_bp
 from .radar import radar_bp
+from .offshore_fire import offshore_fire_bp
+from .moss_live import moss_live_bp
 
 all_blueprints = [auth_bp, user_bp, role_bp, dept_bp, job_bp, menu_bp, organization_bp, organization_type_bp, ai_model_bp,
                   camera_bp, water_level_bp, training_bp, badminton_bp, face_bp, reid_bp, alert_bp,
@@ -36,6 +38,8 @@ all_blueprints = [auth_bp, user_bp, role_bp, dept_bp, job_bp, menu_bp, organizat
 all_blueprints.append(model_scenario_bp)
 all_blueprints.append(squat_bp)
 all_blueprints.append(radar_bp)
+all_blueprints.append(offshore_fire_bp)
+all_blueprints.append(moss_live_bp)
 
 __all__ = ["all_blueprints", "auth_bp", "user_bp", "role_bp", "dept_bp", "job_bp", "menu_bp",
            "ai_model_bp", "camera_bp", "water_level_bp", "training_bp", "badminton_bp", "face_bp",
@@ -44,3 +48,5 @@ __all__ = ["all_blueprints", "auth_bp", "user_bp", "role_bp", "dept_bp", "job_bp
 __all__.append("model_scenario_bp")
 __all__.append("squat_bp")
 __all__.append("radar_bp")
+__all__.append("offshore_fire_bp")
+__all__.append("moss_live_bp")

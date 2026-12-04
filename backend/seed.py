@@ -127,6 +127,8 @@ def _regroup_ai_menus():
         (286, 230, "/ai/inpaint"),
         (296, 230, "/ai/defect"),
         (310, 230, "/ai/radar"),
+        (312, 230, "/ai/offshore-fire"),
+        (314, 230, "/ai/moss-live"),
         # 280/282 已并入目标追踪场景
         (280, 230, "/ai/track"),
         (282, 230, "/ai/track"),
@@ -664,6 +666,16 @@ def seed_ai_menus():
                     path="/ai/radar", component="ai/radar/index", icon="FirstAidKit",
                     order=18, grant_common=True)
     _ensure_ai_menu(3101, 310, "腹部CT查询", "F", "ai:model:query", grant_common=True)
+    # 海上平台烟火安防（面向防爆边缘节点的三区协同分级架构）
+    _ensure_ai_menu(312, 230, "海上平台烟火安防", "C", "ai:model:query",
+                    path="/ai/offshore-fire", component="ai/offshoreFire/index", icon="Monitor",
+                    order=19, grant_common=True)
+    _ensure_ai_menu(3121, 312, "海上平台烟火查询", "F", "ai:model:query", grant_common=True)
+    # MOSS-Live 全双工实时音视频交互（Direction C 原创 Demo）
+    _ensure_ai_menu(314, 230, "MOSS-Live 实时交互", "C", "ai:model:query",
+                    path="/ai/moss-live", component="ai/mossLive/index", icon="Microphone",
+                    order=20, grant_common=True)
+    _ensure_ai_menu(3141, 314, "MOSS-Live 交互查询", "F", "ai:model:query", grant_common=True)
     # EVA 流水编排根目录 + 子菜单（先建目录，再挂叶子；老库由 _regroup_eva_pipeline_menus 迁移）
     _ensure_ai_menu(297, 0, "EVA流水编排", "M", None,
                     path="/eva", icon="Share", order=2, grant_common=True)

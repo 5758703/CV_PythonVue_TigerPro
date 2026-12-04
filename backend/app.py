@@ -27,6 +27,9 @@ def create_app():
     for bp in all_blueprints:
         app.register_blueprint(bp)
 
+    from routes.moss_live import init_moss_live_ws
+    init_moss_live_ws(app)
+
     @app.get("/api/health")
     def health():
         return jsonify(code=0, message="ok")
