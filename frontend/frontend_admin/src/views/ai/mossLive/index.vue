@@ -12,8 +12,8 @@
           <el-tag :type="cfg.configured ? 'success' : 'danger'" effect="dark">
             {{ cfg.configured ? `API Key 已配置 (${cfg.apiKeyMasked})` : '未配置 MOSS_API_KEY' }}
           </el-tag>
-          <el-tag :type="connected ? 'success' : 'info'" effect="dark">
-            {{ connected ? `通话中 · ${sessionId.slice(0, 8)}` : '未连接' }}
+          <el-tag :type="connected ? 'success' : connecting ? 'warning' : 'info'" effect="dark">
+            {{ connected ? `通话中 · ${sessionId.slice(0, 8)}` : connecting ? connectStage : '待机未通话（按需建连计费）' }}
           </el-tag>
         </div>
       </div>
@@ -56,13 +56,16 @@
             </div>
           </el-form>
 
-          <el-divider content-position="left">已接入的 4 项平台工具</el-divider>
+          <el-divider content-position="left">已接入的 4 项平台工具（支持点按直测）</el-divider>
           <div v-for="t in cfg.tools" :key="t.name" class="tool-item">
             <div class="tool-hd">
               <code>{{ t.name }}</code>
-              <el-tag size="small" :type="t.execution_mode === 'sync' ? 'info' : t.execution_mode === 'async_query' ? 'warning' : 'danger'">
-                {{ t.execution_mode }}
-              </el-tag>
+              <div style="display: flex; align-items: center; gap: 6px">
+                <el-tag size="small" :type="t.execution_mode === 'sync' ? 'info' : t.execution_mode === 'async_query' ? 'warning' : 'danger'">
+                  {{ t.execution_mode }}
+                </el-tag>
+                <el-button size="small" link type="primary" :loading="toolRunning === t.name" @click="quickTestTool(t.name)">直测</el-button>
+              </div>
             </div>
             <div class="tool-desc">{{ t.description }}</div>
           </div>
@@ -146,7 +149,10 @@ import { mossLiveApi } from '../../../api/mossLive'
 const activeTab = ref('chat')
 const testing = ref(false)
 const connecting = ref(false)
+const connectStage = ref('正在连接...')
+const toolRunning = ref('')
 const connected = ref(false)
+let connectTimer = null
 const sessionId = ref('')
 const diagResult = ref(null)
 const messages = ref([])
@@ -285,8 +291,38 @@ async function startMic() {
   processor.connect(captureCtx.destination)
 }
 
+async function quickTestTool(name) {
+  toolRunning.value = name
+  try {
+    const defaultArgs =
+      name === 'run_offshore_fire_check'
+        ? { video_key: 'pos_factory_fire', model_code: 'F4', fog_beta: 0.8, clahe_mode: 'auto' }
+        : name === 'record_offshore_alarm_feedback'
+          ? { verdict: 'confirm_fire', model_code: 'F4', video_name: '前端直测验证', cusum_h: 5.5 }
+          : {}
+    const res = await mossLiveApi.toolTest({ name, arguments: defaultArgs })
+    const d = res?.data || res
+    upsertMsg('tool', `[本地直测] ${d.tool}（耗时 ${d.elapsedMs}ms）：${JSON.stringify(d.result).slice(0, 320)}`, `local-${Date.now()}`)
+    activeTab.value = 'chat'
+    ElMessage.success(`工具 ${name} 执行成功（${d.elapsedMs}ms）`)
+  } catch (e) {
+    ElMessage.error(e?.message || `工具 ${name} 执行失败`)
+  } finally {
+    toolRunning.value = ''
+  }
+}
+
 async function startCall() {
   connecting.value = true
+  connectStage.value = '正在连接本地 WS 代理...'
+  clearTimeout(connectTimer)
+  connectTimer = setTimeout(() => {
+    if (connecting.value && !connected.value) {
+      ElMessage.error('连接超时（15s）：请确认已重启 Vite 开发服务器以生效 ws: true 代理，且后端 5001 端口正在运行')
+      stopCall()
+    }
+  }, 15000)
+
   try {
     const url = mossLiveApi.wsUrl({
       model: form.model,
@@ -297,6 +333,7 @@ async function startCall() {
     ws = new WebSocket(url)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
+      connectStage.value = '代理已连上，正在握手 MOSS-Live...'
       ws.send(JSON.stringify({ action: 'attach_session', session_id: null }))
     }
     ws.onmessage = async (evt) => {
@@ -308,12 +345,18 @@ async function startCall() {
       const act = msg.action
       const d = msg.data || {}
       if (act === 'session_attached') {
+        clearTimeout(connectTimer)
         sessionId.value = d.session_id || ''
         connected.value = true
         connecting.value = false
+        connectStage.value = '已接通'
         ws.send(JSON.stringify({ action: 'mic_state', enabled: true }))
-        await startMic()
-        ElMessage.success('MOSS-Live 全双工通话已接通，可以直接说话！')
+        try {
+          await startMic()
+          ElMessage.success('MOSS-Live 全双工通话已接通，可以直接说话！')
+        } catch (micErr) {
+          ElMessage.warning(`会话已接通，但麦克风初始化失败（${micErr?.message || '无权限或无设备'}），请检查浏览器麦克风权限`)
+        }
       } else if (act === 'input.transcript.updated' || act === 'input.transcript.done') {
         upsertMsg('user', d.text || '', `in-${d.turn_id || d.item_id || 'cur'}`)
       } else if (act === 'output.transcript.updated' || act === 'output.transcript.done') {
@@ -335,15 +378,22 @@ async function startCall() {
       } else if (act === 'proxy.tool.completed') {
         upsertMsg('tool', `完成 ${d.tool}（耗时 ${d.elapsedMs}ms）：${JSON.stringify(d.result).slice(0, 240)}`, `tool-${d.call_id}`)
       } else if (act === 'proxy.error' || act === 'error') {
+        clearTimeout(connectTimer)
+        connecting.value = false
         ElMessage.error(d.message || 'MOSS-Live 会话错误')
       }
     }
-    ws.onclose = () => stopCall(true)
+    ws.onclose = () => {
+      clearTimeout(connectTimer)
+      stopCall(true)
+    }
     ws.onerror = () => {
+      clearTimeout(connectTimer)
       connecting.value = false
-      ElMessage.error('WebSocket 连接失败，请确认后端服务已启动')
+      ElMessage.error('WebSocket 连接失败：请确认已重启前端 Vite（已补齐 ws: true）及后端 Flask（5001 端口）')
     }
   } catch (e) {
+    clearTimeout(connectTimer)
     connecting.value = false
     ElMessage.error(e?.message || '启动通话失败')
   }

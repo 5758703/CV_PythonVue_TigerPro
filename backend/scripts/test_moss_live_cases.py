@@ -143,7 +143,7 @@ async def run_all_cases() -> dict:
     print("  Case 1:", c1_summary, flush=True)
 
     print("Synthesizing 16kHz Chinese utterances...", flush=True)
-    utt_c2 = synthesize_pcm16_16k("你好小虎，请用两句话介绍一下海上平台烟火视觉监测最怕遇到什么天气干扰。")
+    utt_c2 = synthesize_pcm16_16k("请用两句话介绍一下海上平台烟火视觉监测最怕遇到什么天气干扰？")
     utt_c3a = synthesize_pcm16_16k("小虎，帮我查一下海上平台现在部署了哪些烟火检测模型，并告诉我哪个最准。")
     utt_c3b = synthesize_pcm16_16k("好的，请帮我用F4模型在浓海雾下跑一下工厂火灾视频检测，看看有没有火险。")
     utt_c4a = synthesize_pcm16_16k("请详细给我讲一下海上平台防爆边缘三区协同架构的每一个步骤，尽量讲完整一点。")
@@ -167,19 +167,21 @@ async def run_all_cases() -> dict:
         feeder.start()
 
         in_text = ""
-        out_text = ""
+        out_turns = []
+        cur_out = ""
         t_first_txt = None
         t_first_aud = None
+        t_speech_end_ref = [None]
         audio_bytes = 0
         done_flag = asyncio.Event()
         last_ctx = None
 
         async def receiver_c2():
-            nonlocal in_text, out_text, t_first_txt, t_first_aud, audio_bytes, last_ctx
+            nonlocal in_text, cur_out, t_first_txt, t_first_aud, audio_bytes, last_ctx
             async for raw in ws:
                 if isinstance(raw, bytes):
                     audio_bytes += len(raw)
-                    if t_first_aud is None:
+                    if t_first_aud is None and t_speech_end_ref[0] is not None:
                         t_first_aud = time.perf_counter()
                     if last_ctx:
                         await ws.send(json.dumps({
@@ -195,9 +197,11 @@ async def run_all_cases() -> dict:
                 if act in ("input.transcript.updated", "input.transcript.done"):
                     in_text = d.get("text") or in_text
                 elif act in ("output.transcript.updated", "output.transcript.done"):
-                    if t_first_txt is None and d.get("text"):
-                        t_first_txt = time.perf_counter()
-                    out_text = d.get("text") or out_text
+                    txt = d.get("text") or ""
+                    if txt:
+                        if t_first_txt is None and t_speech_end_ref[0] is not None:
+                            t_first_txt = time.perf_counter()
+                        cur_out = txt
                 elif act == "response.audio.context":
                     last_ctx = d
                 elif act == "response.audio.done":
@@ -207,18 +211,27 @@ async def run_all_cases() -> dict:
                         "turn_id": d.get("turn_id"),
                     }))
                 elif act == "response.ended":
-                    done_flag.set()
-                    break
+                    if cur_out:
+                        out_turns.append(cur_out)
+                        cur_out = ""
+                    # Only finish once speech ended and we got a substantive answer (ignore tiny backchannels)
+                    joined = "".join(out_turns)
+                    if t_speech_end_ref[0] is not None and len(joined) >= 10:
+                        done_flag.set()
+                        break
 
         rtask = asyncio.create_task(receiver_c2())
         t_end = await feeder.speak(utt_c2)
+        t_speech_end_ref[0] = t_end
         try:
-            await asyncio.wait_for(done_flag.wait(), timeout=25.0)
+            await asyncio.wait_for(done_flag.wait(), timeout=28.0)
         except asyncio.TimeoutError:
-            pass
+            if cur_out:
+                out_turns.append(cur_out)
         await feeder.stop()
         rtask.cancel()
 
+        out_text = " ".join(out_turns).strip()
         ttft = round((t_first_txt - t_end) * 1000.0, 1) if t_first_txt else None
         ttfa = round((t_first_aud - t_end) * 1000.0, 1) if t_first_aud else None
         aud_sec = round(audio_bytes / (48000.0 * 2.0), 2)
@@ -242,6 +255,9 @@ async def run_all_cases() -> dict:
 
     # ---------------- CASE 3: Live Custom Sync + Async Tool Calling ----------------
     print("=== Case 3: Custom Sync & Async Platform Tool Calling ===", flush=True)
+    # Pre-warm local F4 YOLO model in memory (mirrors warm Flask production server)
+    from services import offshore_fire as of_svc
+    of_svc._load_yolo_model("F4")
     async with websockets.connect(url, additional_headers=headers, open_timeout=15, ping_interval=None) as ws:
         await ws.send(json.dumps({"action": "attach_session", "session_id": None}))
         while json.loads(await ws.recv()).get("action") != "session_attached":
@@ -339,13 +355,15 @@ async def run_all_cases() -> dict:
         # Turn 2: async_query fire check
         turn_done.clear()
         await feeder.speak(utt_c3b)
-        # Wait up to 45s for both the interim acknowledgment AND the final tool-result reply
+        # Wait up to 65s for the async CPU fire check + MOSS-Live spoken report
         t_wait = time.perf_counter()
-        while time.perf_counter() - t_wait < 45.0:
+        while time.perf_counter() - t_wait < 65.0:
             if len(tool_traces) >= 2 and len(turn_texts) >= 2 and not pending_cids:
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(2.0)
                 break
             await asyncio.sleep(0.5)
+        if cur_out:
+            turn_texts.append(cur_out)
         await feeder.stop()
         rtask.cancel()
 

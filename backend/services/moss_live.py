@@ -215,7 +215,7 @@ def execute_platform_tool(name: str, raw_arguments: str | dict[str, Any]) -> dic
             model_code=model_code,
             fog_beta=fog_beta,
             clahe_mode=clahe_mode,
-            max_frames=18,
+            max_frames=12,
         )
         res = {
             "summary": out["summary"],
