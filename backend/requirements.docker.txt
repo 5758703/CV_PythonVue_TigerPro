@@ -78,6 +78,8 @@ roboflow==1.3.13
 requests==2.32.3
 # Confucius4-R2T2 独立服务 WebSocket 客户端；不在主环境安装 vLLM。
 websockets>=12,<17
+# MOSS-Live 实时音视频 WebSocket 代理（routes/moss_live.py 使用 flask_sock）
+flask-sock>=0.7.0,<1.0.0
 # EMQX / MQTT 旁路推送（流水线 sink.mqtt；默认 MQTT_ENABLED=0）
 # 钉 1.6.x：与部分已装包（如 inference 要求 paho-mqtt~=1.6.1）兼容；mqtt_bus 同时兼容 2.x API
 paho-mqtt>=1.6.1,<2.0.0

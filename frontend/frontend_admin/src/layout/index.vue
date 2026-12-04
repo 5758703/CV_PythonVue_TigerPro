@@ -1,6 +1,10 @@
 <template>
   <el-container class="layout">
-    <el-aside :width="collapse ? '64px' : '220px'" class="aside">
+    <el-aside
+      :width="collapse ? `${ASIDE_COLLAPSED}px` : `${asideWidth}px`"
+      class="aside"
+      :class="{ 'aside-resizing': resizing }"
+    >
       <div class="logo" :class="{ 'logo-collapsed': collapse }">
         <img v-if="collapse" class="logo-icon" src="/brand-icon.svg" alt="Tiger AI" />
         <img v-else class="logo-lockup" src="/brand-logo.svg" alt="Tiger AI" />
@@ -34,6 +38,24 @@
           <template #title>生产模型场景</template>
         </el-menu-item>
       </el-menu>
+
+      <!-- 拖拽调整侧边栏宽度：双击恢复默认；键盘左右方向键微调 -->
+      <div
+        v-show="!collapse"
+        class="aside-resizer"
+        :class="{ active: resizing }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整侧边栏宽度"
+        :aria-valuemin="ASIDE_MIN"
+        :aria-valuemax="ASIDE_MAX"
+        :aria-valuenow="asideWidth"
+        tabindex="0"
+        title="拖动调整宽度，双击恢复默认"
+        @pointerdown="onResizeStart"
+        @dblclick="resetAsideWidth"
+        @keydown="onResizerKeydown"
+      ></div>
     </el-aside>
 
     <el-container>
@@ -97,7 +119,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 
@@ -109,6 +131,91 @@ import MenuItem from './MenuItem.vue'
 const router = useRouter()
 const store = useUserStore()
 const collapse = ref(false)
+
+// ---------------- 侧边栏宽度可拖拽调整（记忆到本地）
+const ASIDE_DEFAULT = 220
+const ASIDE_MIN = 180
+const ASIDE_MAX = 420
+const ASIDE_COLLAPSED = 64
+const ASIDE_WIDTH_KEY = 'layout-aside-width'
+
+/** 最大宽度不超过视口的 45%，避免窄屏下把内容区挤没 */
+const maxAsideWidth = () => Math.max(ASIDE_MIN, Math.min(ASIDE_MAX, Math.floor(window.innerWidth * 0.45)))
+const clampAside = (w) => Math.round(Math.max(ASIDE_MIN, Math.min(maxAsideWidth(), Number(w) || ASIDE_DEFAULT)))
+
+const readSavedWidth = () => {
+  try {
+    const n = Number(localStorage.getItem(ASIDE_WIDTH_KEY))
+    return n > 0 ? clampAside(n) : ASIDE_DEFAULT
+  } catch {
+    return ASIDE_DEFAULT
+  }
+}
+const saveWidth = (w) => {
+  try { localStorage.setItem(ASIDE_WIDTH_KEY, String(w)) } catch { /* 本地存储不可用时忽略 */ }
+}
+
+const asideWidth = ref(readSavedWidth())
+const resizing = ref(false)
+let dragStartX = 0
+let dragStartWidth = 0
+
+const onResizeMove = (e) => {
+  asideWidth.value = clampAside(dragStartWidth + (e.clientX - dragStartX))
+}
+const stopResize = () => {
+  if (!resizing.value) return
+  resizing.value = false
+  window.removeEventListener('pointermove', onResizeMove)
+  window.removeEventListener('pointerup', stopResize)
+  window.removeEventListener('pointercancel', stopResize)
+  document.body.classList.remove('aside-resizing-global')
+  saveWidth(asideWidth.value)
+}
+const onResizeStart = (e) => {
+  if (e.button != null && e.button !== 0) return
+  e.preventDefault()
+  dragStartX = e.clientX
+  dragStartWidth = asideWidth.value
+  resizing.value = true
+  // 拖拽期间禁用文本选中与 iframe/视频抢事件，并固定 ew-resize 光标
+  document.body.classList.add('aside-resizing-global')
+  window.addEventListener('pointermove', onResizeMove)
+  window.addEventListener('pointerup', stopResize)
+  window.addEventListener('pointercancel', stopResize)
+}
+const resetAsideWidth = () => {
+  asideWidth.value = ASIDE_DEFAULT
+  saveWidth(ASIDE_DEFAULT)
+}
+const onResizerKeydown = (e) => {
+  const step = e.shiftKey ? 40 : 10
+  if (e.key === 'ArrowLeft') {
+    asideWidth.value = clampAside(asideWidth.value - step)
+  } else if (e.key === 'ArrowRight') {
+    asideWidth.value = clampAside(asideWidth.value + step)
+  } else if (e.key === 'Home') {
+    asideWidth.value = ASIDE_MIN
+  } else if (e.key === 'End') {
+    asideWidth.value = maxAsideWidth()
+  } else if (e.key === 'Enter') {
+    resetAsideWidth()
+    return
+  } else {
+    return
+  }
+  e.preventDefault()
+  saveWidth(asideWidth.value)
+}
+const onWindowResize = () => {
+  const next = clampAside(asideWidth.value)
+  if (next !== asideWidth.value) asideWidth.value = next
+}
+onMounted(() => window.addEventListener('resize', onWindowResize))
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResize)
+  stopResize()
+})
 const switchingContext = ref(false)
 const switchWorkContext = async (orgId) => {
   switchingContext.value = true
@@ -143,11 +250,25 @@ const onCommand = async (cmd) => {
 }
 </script>
 
+<style>
+/* 拖拽侧边栏期间：全局固定光标、禁止选中文本、避免 iframe/视频吞掉 pointer 事件 */
+body.aside-resizing-global {
+  cursor: ew-resize !important;
+  user-select: none !important;
+}
+body.aside-resizing-global iframe,
+body.aside-resizing-global video,
+body.aside-resizing-global canvas {
+  pointer-events: none !important;
+}
+</style>
+
 <style scoped>
 .layout {
   height: 100vh;
 }
 .aside {
+  position: relative;
   background: linear-gradient(180deg, #0c1733 0%, #0a1126 100%);
   border-right: 1px solid rgba(120, 170, 255, 0.12);
   overflow: hidden;
@@ -155,6 +276,45 @@ const onCommand = async (cmd) => {
   height: 100vh;
   display: flex;
   flex-direction: column;
+}
+/* 拖拽中关闭宽度过渡，跟手无延迟 */
+.aside.aside-resizing {
+  transition: none;
+}
+.aside-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 10;
+  touch-action: none;
+  background: transparent;
+  transition: background 0.15s;
+}
+.aside-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 1px;
+  width: 3px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 2px;
+  background: rgba(120, 170, 255, 0);
+  transition: background 0.15s;
+}
+.aside-resizer:hover,
+.aside-resizer:focus-visible,
+.aside-resizer.active {
+  background: rgba(64, 158, 255, 0.35);
+  outline: none;
+}
+.aside-resizer:hover::after,
+.aside-resizer:focus-visible::after,
+.aside-resizer.active::after {
+  background: rgba(190, 215, 255, 0.85);
 }
 .logo {
   height: 60px;
@@ -172,6 +332,7 @@ const onCommand = async (cmd) => {
 }
 .logo-lockup {
   width: 175px;
+  max-width: 100%;
   height: auto;
   display: block;
 }
