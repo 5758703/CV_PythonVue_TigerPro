@@ -9,11 +9,14 @@
           </p>
         </div>
         <div class="status-pills">
+          <el-button size="small" type="primary" plain @click="$router.push('/ai/offshore-fire')">
+            前往海上平台烟火联动大屏 →
+          </el-button>
           <el-tag :type="cfg.configured ? 'success' : 'danger'" effect="dark">
             {{ cfg.configured ? `API Key 已配置 (${cfg.apiKeyMasked})` : '未配置 MOSS_API_KEY' }}
           </el-tag>
           <el-tag :type="connected ? 'success' : connecting ? 'warning' : 'info'" effect="dark">
-            {{ connected ? `通话中 · ${sessionId.slice(0, 8)}` : connecting ? connectStage : '待机未通话（按需建连计费）' }}
+            {{ connected ? `通话中 · ${formatDur(callSeconds)}` : connecting ? connectStage : '待机未通话（按需建连计费）' }}
           </el-tag>
         </div>
       </div>
@@ -31,8 +34,11 @@
           </template>
 
           <el-form label-position="top" size="small">
-            <el-form-item label="模型 ID">
-              <el-input v-model="form.model" placeholder="moss-live-1.0" :disabled="connected" />
+            <el-form-item label="模型版本（支持 1.0 / 1.1 一键切换）">
+              <el-select v-model="form.model" :disabled="connected" filterable allow-create style="width: 100%">
+                <el-option label="moss-live-1.0（稳定版）" value="moss-live-1.0" />
+                <el-option label="moss-live-1.1（新版·限免至12/20）" value="moss-live-1.1" />
+              </el-select>
             </el-form-item>
             <el-form-item label="播报音色（通话中支持热切换）">
               <el-select v-model="form.voiceId" style="width: 100%" @change="onVoiceChange">
@@ -152,7 +158,15 @@ const connecting = ref(false)
 const connectStage = ref('正在连接...')
 const toolRunning = ref('')
 const connected = ref(false)
+const callSeconds = ref(0)
 let connectTimer = null
+let callTimer = null
+
+function formatDur(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0')
+  const s = String(sec % 60).padStart(2, '0')
+  return `${m}:${s}`
+}
 const sessionId = ref('')
 const diagResult = ref(null)
 const messages = ref([])
@@ -350,6 +364,9 @@ async function startCall() {
         connected.value = true
         connecting.value = false
         connectStage.value = '已接通'
+        callSeconds.value = 0
+        clearInterval(callTimer)
+        callTimer = setInterval(() => { callSeconds.value += 1 }, 1000)
         ws.send(JSON.stringify({ action: 'mic_state', enabled: true }))
         try {
           await startMic()
@@ -407,6 +424,8 @@ function onVoiceChange(vid) {
 }
 
 function stopCall(fromClose = false) {
+  clearTimeout(connectTimer)
+  clearInterval(callTimer)
   connected.value = false
   connecting.value = false
   flushPlayback()

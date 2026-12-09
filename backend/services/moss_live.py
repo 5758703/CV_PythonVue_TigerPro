@@ -225,6 +225,13 @@ def execute_platform_tool(name: str, raw_arguments: str | dict[str, Any]) -> dic
                 f"海事VSAT窄带回传速率 {out['summary']['estimatedKbps']} kbps（预算20 kbps以内）。"
             ),
         }
+        return {
+            "tool": name,
+            "arguments": args,
+            "elapsedMs": round((time.perf_counter() - t0) * 1000.0, 1),
+            "result": res,
+            "uiSync": out,
+        }
     elif name == "record_offshore_alarm_feedback":
         entry = of_svc.record_operator_feedback(
             verdict=str(args.get("verdict") or "confirm_fire"),

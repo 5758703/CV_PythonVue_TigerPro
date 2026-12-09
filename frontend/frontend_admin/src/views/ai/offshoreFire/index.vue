@@ -1,23 +1,51 @@
 <template>
   <div class="offshore-page">
-    <!-- 顶部：三区协同分级架构总览 -->
+    <!-- 顶部：三区协同分级架构总览 + MOSS-Live 全双工语音入口 -->
     <el-card shadow="never" class="arch-banner">
       <div class="banner-head">
         <div>
-          <h2 class="banner-title">海上平台烟火视觉监测 · 面向防爆边缘节点的三区协同分级架构</h2>
+          <div class="banner-kicker">OFFSHORE CCR · 三区协同边缘视觉安防 + MOSS-LIVE 全双工语音联动</div>
+          <h2 class="banner-title">海上平台烟火视觉监测 · 防爆边缘三区协同工作台</h2>
           <p class="banner-sub">
-            集成 Koschmieder 海雾 / 油污模糊 / 夜间低照度退化仿真、LAB-CLAHE 自适应门控、6 型号轻量化烟火检测、置信度加权 CW-CUSUM 序贯决策与海事 VSAT 窄带回传闭环
+            集成海雾/油污/低照度物理退化仿真、LAB-CLAHE 自适应门控、6 型号轻量化烟火检测、置信度加权 CW-CUSUM 序贯决策与海事 VSAT 窄带回传；支持一键唤出 MOSS-Live 语音指挥官，动嘴即可驱动检测并实时联动图表。
           </p>
         </div>
-        <div class="zone-pills">
-          <el-tag type="info" effect="dark">Zone 1 · 防爆危险区感知</el-tag>
-          <span class="pill-arrow">→</span>
-          <el-tag type="primary" effect="dark">Zone 2 · 纯CPU边缘推理与CW-CUSUM</el-tag>
-          <span class="pill-arrow">→</span>
-          <el-tag type="danger" effect="dark">Zone 3 · CCR/ROC窄带闭环</el-tag>
+        <div class="banner-actions">
+          <el-button
+            :type="voiceState.connected ? 'success' : 'primary'"
+            class="voice-cta-btn"
+            @click="voiceDockOpen = true"
+          >
+            <span class="voice-dot" :class="voiceState.connected ? 'live' : 'idle'" />
+            {{ voiceState.connected ? 'MOSS-Live 通话中（点击展开）' : '唤出 MOSS-Live 语音指挥官' }}
+          </el-button>
+        </div>
+      </div>
+
+      <div class="zone-flow">
+        <div class="zf-node zf1">
+          <span class="zf-tag">Zone 1</span>
+          <span class="zf-txt">防爆危险区感知（海雾 β / 油污 σ / 低照度 γ）</span>
+        </div>
+        <span class="zf-arrow">→</span>
+        <div class="zf-node zf2">
+          <span class="zf-tag">Zone 2</span>
+          <span class="zf-txt">纯CPU边缘节点（CLAHE门控 + 6模型 + CW-CUSUM）</span>
+        </div>
+        <span class="zf-arrow">→</span>
+        <div class="zf-node zf3">
+          <span class="zf-tag">Zone 3</span>
+          <span class="zf-txt">CCR/ROC 窄带回传（≤20 kbps）+ MOSS-Live 语音复核</span>
         </div>
       </div>
     </el-card>
+
+    <!-- 嵌入式 MOSS-Live 全双工语音指挥官抽屉 -->
+    <MossLiveVoiceDock
+      v-model="voiceDockOpen"
+      @status-change="(s) => Object.assign(voiceState, s)"
+      @tool-sync="onVoiceToolSync"
+    />
 
     <el-row :gutter="16" class="main-grid">
       <!-- 左侧：三区参数与资产配置 -->
@@ -62,6 +90,15 @@
               >
                 <el-button size="small">选择本地 MP4 视频</el-button>
               </el-upload>
+            </el-form-item>
+
+            <el-form-item label="一键海况退化场景预设">
+              <div class="weather-chips">
+                <el-button size="small" plain @click="applyWeather('clean')">晴朗基准</el-button>
+                <el-button size="small" type="primary" plain @click="applyWeather('fog')">浓海雾 β=0.8</el-button>
+                <el-button size="small" type="warning" plain @click="applyWeather('blur')">油污模糊 σ=3.0</el-button>
+                <el-button size="small" type="info" plain @click="applyWeather('night')">夜间低照度 γ=2.6</el-button>
+              </div>
             </el-form-item>
 
             <el-form-item :label="`海雾/盐雾散射系数 β = ${form.fogBeta.toFixed(1)}（Koschmieder 模型）`">
@@ -349,8 +386,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import { offshoreFireApi } from '../../../api/offshoreFire'
+import MossLiveVoiceDock from '../../../components/MossLiveVoiceDock.vue'
 
 const activeTab = ref('live')
+const voiceDockOpen = ref(false)
+const voiceState = reactive({ connected: false, connecting: false })
 const running = ref(false)
 const previewing = ref(false)
 const uploadFile = ref(null)
@@ -418,6 +458,38 @@ function applyPreset(presetId) {
   form.cusumH = p.cusumH
   form.binaryN = p.binaryN
   form.cooldownSec = p.cooldownSec
+}
+
+function applyWeather(kind) {
+  if (kind === 'clean') {
+    form.fogBeta = 0.0; form.blurSigma = 0.0; form.lowGamma = 1.0
+  } else if (kind === 'fog') {
+    form.fogBeta = 0.8; form.blurSigma = 0.0; form.lowGamma = 1.0; form.claheMode = 'auto'
+  } else if (kind === 'blur') {
+    form.fogBeta = 0.0; form.blurSigma = 3.0; form.lowGamma = 1.0
+  } else if (kind === 'night') {
+    form.fogBeta = 0.0; form.blurSigma = 0.0; form.lowGamma = 2.6; form.claheMode = 'auto'
+  }
+}
+
+async function onVoiceToolSync(payload) {
+  if (!payload) return
+  if (payload.tool === 'run_offshore_fire_check' && payload.uiSync) {
+    const a = payload.arguments || {}
+    if (a.video_key) form.videoKey = a.video_key
+    if (a.model_code) form.modelCode = a.model_code
+    if (a.fog_beta !== undefined) form.fogBeta = Number(a.fog_beta)
+    if (a.clahe_mode) form.claheMode = a.clahe_mode
+    analysis.value = payload.uiSync
+    activeTab.value = 'live'
+    await nextTick()
+    renderChart()
+    ElMessage.success('MOSS-Live 语音检测指令已同步刷新主画面图表与证据包！')
+  } else if (payload.tool === 'record_offshore_alarm_feedback' && payload.result?.entry) {
+    feedbackList.value.unshift(payload.result.entry)
+    activeTab.value = 'zone3'
+    ElMessage.success('MOSS-Live 语音复核记录已同步入库！')
+  }
 }
 
 async function loadAssets() {
@@ -562,13 +634,25 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.offshore-page { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
-.arch-banner { background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%); color: #fff; border: none; }
-.banner-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-.banner-title { margin: 0 0 6px; font-size: 18px; font-weight: 700; color: #f8fafc; }
-.banner-sub { margin: 0; font-size: 12.5px; color: #cbd5e1; max-width: 760px; line-height: 1.5; }
-.zone-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.pill-arrow { color: #94a3b8; font-weight: 700; }
+.offshore-page { padding: 14px; display: flex; flex-direction: column; gap: 14px; background: #f1f5f9; min-height: calc(100vh - 84px); }
+.arch-banner { background: linear-gradient(135deg, #0b132b 0%, #1c2541 55%, #0f4c5c 100%); color: #fff; border: none; border-radius: 12px; }
+.banner-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.banner-kicker { font-size: 10.5px; letter-spacing: 1px; color: #38bdf8; font-weight: 700; margin-bottom: 4px; }
+.banner-title { margin: 0 0 6px; font-size: 19px; font-weight: 700; color: #f8fafc; }
+.banner-sub { margin: 0; font-size: 12.5px; color: #cbd5e1; max-width: 780px; line-height: 1.55; }
+.banner-actions { display: flex; align-items: center; gap: 8px; }
+.voice-cta-btn { border-radius: 20px; font-weight: 600; padding: 10px 18px; box-shadow: 0 4px 14px rgba(2, 132, 199, 0.35); }
+.voice-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 7px; }
+.voice-dot.idle { background: #e2e8f0; }
+.voice-dot.live { background: #4ade80; box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.35); }
+.zone-flow { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.zf-node { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 11.5px; color: #e2e8f0; }
+.zf-tag { font-weight: 700; font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: rgba(56, 189, 248, 0.22); color: #7dd3fc; }
+.zf-node.zf2 .zf-tag { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+.zf-node.zf3 .zf-tag { background: rgba(244, 63, 94, 0.24); color: #fda4af; }
+.zf-arrow { color: #64748b; font-weight: 700; }
+.panel-card { border-radius: 10px; border: 1px solid #e2e8f0; }
+.weather-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .card-hd { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
 .zone-divider { font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 4px; margin: 4px 0 10px; }
 .zone-divider.z1 { background: #f1f5f9; color: #334155; border-left: 3px solid #64748b; }
@@ -577,7 +661,8 @@ onBeforeUnmount(() => {
 .model-hint { font-size: 11.5px; color: #64748b; margin-top: 4px; line-height: 1.45; }
 .action-bar { display: flex; gap: 8px; margin-top: 8px; }
 .kpi-row { margin-bottom: 12px; }
-.kpi-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 8px; text-align: center; }
+.kpi-card { background: #fff; border: 1px solid #e2e8f0; border-top: 3px solid #0284c7; border-radius: 8px; padding: 10px 8px; text-align: center; transition: transform 0.15s, box-shadow 0.15s; }
+.kpi-card:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06); }
 .kpi-val { font-size: 16px; font-weight: 700; color: #0f172a; }
 .kpi-val.txt-danger { color: #dc2626; }
 .kpi-val.txt-ok { color: #059669; }
