@@ -51,7 +51,7 @@
 
       <div class="box-tip">
         <span class="tip-label">演示账号</span>
-        <button type="button" class="tip-key" @click="fill('admin', 'admin123')">admin / admin123</button>
+        <button type="button" class="tip-key" @click="fill('admin', 'TigerAdmin@2024!')">admin / TigerAdmin@2024!</button>
         <button type="button" class="tip-key" @click="fill('tiger', '123456')">tiger / 123456</button>
       </div>
     </section>
@@ -93,7 +93,7 @@ const formRef = ref(null)
 const loading = ref(false)
 const shaking = ref(false)
 
-const form = reactive({ username: 'admin', password: 'admin123' })
+const form = reactive({ username: 'admin', password: 'TigerAdmin@2024!' })
 const rules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
